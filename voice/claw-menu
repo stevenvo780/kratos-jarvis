@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# claw-menu — panel de opciones de Claw (voz + chat) vía wofi. Una sola cara para todo.
+# Pensado para el click del indicador de waybar y/o un keybind. Hereda tu tema de wofi.
+set -uo pipefail
+SVC=claw-listen.service
+PAUSE="$HOME/.config/clawbar/listen-paused"
+on="$(systemctl --user is-active "$SVC" 2>/dev/null)"
+
+opts=""
+if [ "$on" = active ] && [ ! -f "$PAUSE" ]; then
+  opts+="🔇  Pausar escucha continua\n⏹️  Apagar escucha continua\n"
+elif [ "$on" = active ]; then
+  opts+="🎙️  Reanudar escucha continua\n⏹️  Apagar escucha continua\n"
+else
+  opts+="🎙️  Activar escucha continua\n"
+fi
+opts+="🎤  Hablar una vez (push-to-talk)\n"
+opts+="👁️  Que Jarvis mire la pantalla\n"
+opts+="💬  Abrir chat de Claw\n"
+opts+="🖥️  Terminal de Claw\n"
+opts+="📊  Estado de la torre (jarvis)\n"
+
+sel="$(printf "%b" "$opts" | wofi --dmenu --prompt "Claw 🐾" --insensitive --width 380 --lines 7 2>/dev/null)"
+case "$sel" in
+  *Activar*|*Reanudar*) claw-listen start ;;
+  *Pausar*)             claw-listen pause ;;
+  *Apagar*)             claw-listen stop ;;
+  *push-to-talk*)       [ "$on" = active ] && claw-listen pause; claw-talk toggle ;;
+  *mire*|*pantalla*)    /datos/claw-voice/claw-ver ;;
+  *chat*)               chat-claw.sh ;;
+  *Terminal*)           kitty bash -lc "docker exec -it claw openclaw tui" ;;
+  *Estado*)             kitty bash -lc "jarvis; echo; read -n1 -r -p 'enter para cerrar…'" ;;
+esac

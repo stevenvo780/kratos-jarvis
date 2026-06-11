@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# claw-listen — control del MODO ESCUCHA CONTINUA (unificado con clawbar/claw-talk).
+#   claw-listen start|stop|pause|resume|toggle|status
+# toggle = ideal para un keybind: si está apagado lo prende; si está activo, pausa/reanuda.
+set -uo pipefail
+SVC=claw-listen.service
+PAUSE="$HOME/.config/clawbar/listen-paused"; mkdir -p "$(dirname "$PAUSE")"
+sig(){ pkill -RTMIN+8 waybar 2>/dev/null || true; }
+act(){ systemctl --user is-active "$SVC" 2>/dev/null; }
+case "${1:-toggle}" in
+  start)  systemctl --user start "$SVC" 2>/dev/null; rm -f "$PAUSE"; echo "🎙 escucha continua ON" ;;
+  stop)   systemctl --user stop "$SVC" 2>/dev/null; echo "⏹ escucha continua OFF" ;;
+  pause)  touch "$PAUSE"; echo "🔇 pausada" ;;
+  resume) rm -f "$PAUSE"; echo "🎙 reanudada" ;;
+  toggle) if [ "$(act)" != active ]; then systemctl --user start "$SVC" 2>/dev/null; rm -f "$PAUSE"; notify-send -a Claw "🎙 Escucha continua ON" 2>/dev/null
+          elif [ -f "$PAUSE" ]; then rm -f "$PAUSE"; notify-send -a Claw "🎙 Reanudada" 2>/dev/null
+          else touch "$PAUSE"; notify-send -a Claw "🔇 Pausada" 2>/dev/null; fi ;;
+  status) a=$(act); [ -f "$PAUSE" ] && p=PAUSADA || p=activa; echo "servicio:${a:-inactivo} escucha:$p" ;;
+  *) echo "uso: claw-listen start|stop|pause|resume|toggle|status" ;;
+esac
+sig

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# claw-ver — EVENTO on-demand: captura un monitor y se lo MUESTRA a Jarvis (lo lee como imagen)
+# para que responda (hablado). NO es permanente: solo cuando se lo pedís (voz/comando/panel).
+# Uso:
+#   claw-ver                 # monitor ENFOCADO
+#   claw-ver 2               # monitor número 2 (orden de hyprctl)
+#   claw-ver DP-3            # por nombre de output
+#   claw-ver todos           # todos los monitores en una imagen
+#   claw-ver <mon> -- <pregunta>   # con una pregunta puntual
+set -uo pipefail
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+HOSTDIR=/datos/claw-config/clawd/_voice; AGENTREL=_voice/screen.png; MAXPX=1568
+CLAW_CTR=claw; AGENT=main; SESSION=desktop-voice
+TTS_MODEL=speaches-ai/Kokoro-82M-v1.0-ONNX-fp16; VOICE=ef_dora
+A="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' claw-audio 2>/dev/null):8000"
+notify(){ command -v notify-send >/dev/null 2>&1 && notify-send -a Claw "👁️ Claw" "$1" 2>/dev/null || true; }
+set_state(){ echo "$1" > "$XDG_RUNTIME_DIR/clawbar.state" 2>/dev/null; pkill -RTMIN+8 waybar 2>/dev/null || true; }
+
+# separar pregunta opcional (tras --)
+mon="${1:-}"; q=""
+if [ "${2:-}" = "--" ]; then shift 2; q="$*"; elif [ -n "${1:-}" ] && [ "$1" != "--" ]; then shift || true; [ "${1:-}" = "--" ] && { shift; q="$*"; }; fi
+
+# resolver output a capturar
+out=""; all=0
+case "$mon" in
+  ""|enfocado|foco) out="$(hyprctl monitors -j 2>/dev/null | python3 -c 'import sys,json;print(next((m["name"] for m in json.load(sys.stdin) if m.get("focused")),""))')" ;;
+  todos|all|todas)  all=1 ;;
+  [0-9]*)           out="$(hyprctl monitors -j 2>/dev/null | python3 -c "import sys,json;m=json.load(sys.stdin);i=int('$mon')-1;print(m[i]['name'] if 0<=i<len(m) else '')")" ;;
+  *)                out="$mon" ;;
+esac
+
+set_state looking
+raw="$(mktemp --suffix=.png)"; mkdir -p "$HOSTDIR"
+if [ "$all" = 1 ]; then grim "$raw" 2>/dev/null; lbl="todos los monitores"
+else [ -n "$out" ] || { notify "No identifiqué el monitor"; set_state idle; exit 1; }
+     grim -o "$out" "$raw" 2>/dev/null; lbl="$out"; fi
+[ -s "$raw" ] || { notify "No pude capturar (¿grim/permisos?)"; set_state idle; rm -f "$raw"; exit 1; }
+# downscale al sweet-spot de visión
+if command -v magick >/dev/null 2>&1; then magick "$raw" -resize "${MAXPX}x${MAXPX}>" "$HOSTDIR/screen.png" 2>/dev/null
+elif command -v convert >/dev/null 2>&1; then convert "$raw" -resize "${MAXPX}x${MAXPX}>" "$HOSTDIR/screen.png" 2>/dev/null
+else cp -f "$raw" "$HOSTDIR/screen.png"; fi
+rm -f "$raw"
+notify "Mirando $lbl…"
+
+# mostrarle la imagen a Jarvis (la lee como imagen) y pedir respuesta corta
+set_state thinking
+msg="[Steven te pide que MIRES su pantalla. Hay una captura de $lbl en \"$AGENTREL\" dentro de tu workspace: abrila como IMAGEN con tu herramienta Read y respondé según lo que veas, corto y hablado. ${q:+Pregunta puntual: $q}]"
+reply="$(docker exec "$CLAW_CTR" openclaw agent --agent "$AGENT" --session-key "agent:$AGENT:$SESSION" --json -m "$msg" 2>/dev/null | python3 -c 'import sys,json
+try: print(json.load(sys.stdin)["result"]["payloads"][0]["text"].strip())
+except: print("")')"
+[ -n "$reply" ] || { notify "El agente no respondió"; set_state idle; exit 1; }
+notify "$(printf '%s' "$reply" | head -c 200)"; echo "🛰 $reply"
+
+# hablar la respuesta (Kokoro local)
+set_state speaking
+short="$(printf '%s' "$reply" | tr '\n' ' ' | cut -c1-400)"
+wav="$(mktemp --suffix=.wav)"
+curl -s -m30 "http://$A/v1/audio/speech" -H 'Content-Type: application/json' \
+  -d "$(python3 -c "import json,sys;print(json.dumps({'model':'$TTS_MODEL','input':sys.argv[1],'voice':'$VOICE','response_format':'wav'}))" "$short")" -o "$wav" 2>/dev/null
+[ -s "$wav" ] && head -c1 "$wav" | grep -qv '{' && paplay "$wav" 2>/dev/null; rm -f "$wav"
+set_state idle

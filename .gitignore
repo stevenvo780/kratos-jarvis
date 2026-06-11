@@ -1,0 +1,19 @@
+# Secrets — never commit real config
+.env
+.env.*
+*.secret
+*.secret.*
+config.json
+*.local.json
+secrets.json
+*-creds*
+firebase-sa.json
+service-account*.json
+
+# Backups / scratch
+*.bak
+*.bak-*
+*.deleted.*
+node_modules/
+*.log
+.DS_Store

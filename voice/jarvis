@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# jarvis — LA PUERTA DE ENTRADA (idea de Jarvis: una docena de órganos detrás, UNA cara adelante).
+# Un comando, una pantalla: estado en 1 línea + el insight del día con cita + LA acción de hoy.
+# Uso:  jarvis            → la pantalla
+#       jarvis --graduar  → dispara el primer aviso real (👍/👎) a tu Telegram
+#       jarvis --full     → el monitor completo (noche-status)
+set -uo pipefail
+V=/datos/claw-voice; MEM="${MEM:-/datos/claw-config/clawd/memory}"
+b=$'\e[1m'; dim=$'\e[2m'; g=$'\e[32m'; y=$'\e[33m'; c=$'\e[36m'; z=$'\e[0m'
+
+case "${1:-}" in
+  --graduar) exec "$V/graduation-shot.sh" --send ;;
+  --full)    exec "$V/noche-status.sh" ;;
+esac
+
+echo "${b}🛰️  JARVIS — $(TZ=America/Bogota date '+%A %d/%m · %H:%M')${z}"
+
+# 1) Estado en una línea
+cs="$(curl -s -m4 http://127.0.0.1:18789/health 2>/dev/null | grep -q live && echo "${g}vivo${z}" || echo "${y}REVISAR${z}")"
+infra="$(python3 -c "
+import json
+try:
+  d=json.load(open('$MEM/host-vitals.json'))
+  al=len(d.get('alertas',[])); g=d.get('git_riesgo',{})
+  bks=d.get('backups',{}).get('servicios',[])
+  bk='backups frescos' if all(not b.get('stale') for b in bks) else 'BACKUP STALE'
+  print('load %s · mem %s%% · %d alertas · %s'%(d.get('load','?').split()[0],d.get('mem',{}).get('used_pct','?'),al,bk))
+except Exception: print('(sin host-vitals)')
+" 2>/dev/null)"
+echo "Estado: claw ${cs} · ${infra}"
+
+# 2) El insight del día (un decision-delta con cita; preferí uno sin veredicto aún)
+python3 -c "
+import json
+try:
+  ds=json.load(open('$MEM/decision-deltas-v0.json')).get('deltas',[])
+  cand=[x for x in ds if not x.get('verdict')] or ds
+  if cand:
+    x=cand[0]; dec=x.get('decision',{}); com=x.get('compromiso',{})
+    print('\n${c}💡 ${z}'+x.get('tipo','')+': '+x.get('veredicto','')[:160])
+    print('${dim}   '+dec.get('cita','')+'  ↔  '+com.get('cita','')+'   (id '+x.get('id','')+')${z}')
+except Exception: pass
+" 2>/dev/null
+
+# 3) LA acción de hoy
+python3 -c "
+import json
+try:
+  g=json.load(open('$MEM/host-vitals.json')).get('git_riesgo',{})
+  u=g.get('commits_sin_pushear_total',0); r=g.get('repos_sin_upstream',0)
+  if u: print('\n${b}🎯 Hoy:${z} push tus %d commits sin pushear (%d repos solo-local viven solo en el RAID0).'%(u,r))
+except Exception: pass
+" 2>/dev/null
+echo "${dim}   Graduá el consigliere (1er aviso real + 👍/👎):  ${z}${b}jarvis --graduar${z}"
+
+# 4) Cómo seguir (mínimo)
+echo "${dim}Preguntale una decisión → te aconseja con tu doctrina · 'construime X' → lo arma · ${b}jarvis --full${z}${dim} = todo · manual: $V/MANUAL-JARVIS.md${z}"
